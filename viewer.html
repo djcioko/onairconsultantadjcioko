@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>DJCIOKOSTUDIO - LIVE VIEWER</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<style>
+  :root{--bg:#071018;--blue2:#b9e4ff;--red:#c1392b;--text:#eaf6ff;--muted:#9bb6c9;--line:#2a5570}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:var(--bg);color:var(--text);font-family:Georgia,serif;overflow:hidden}
+  .wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000}
+  video{width:100%;height:100%;object-fit:contain;background:#000}
+  .hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;z-index:5;pointer-events:none}
+  .badge{background:rgba(12,34,48,.88);border:1px solid var(--line);color:var(--blue2);padding:6px 12px;border-radius:20px;font-size:12px;letter-spacing:.06em;white-space:nowrap}
+  .badge.live{background:var(--red);border-color:#ff6b5b;color:#fff;font-weight:bold}
+  .overlay{position:fixed;inset:0;background:rgba(7,16,24,.9);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center;z-index:10}
+  .overlay.hidden{display:none}
+  .btn{background:linear-gradient(#3a7eb0,#1d4e73);border:1px solid #7ecbff;color:#fff;padding:12px 20px;border-radius:10px;font-size:14px;cursor:pointer}
+  .status{font-size:13px;color:var(--muted);max-width:440px;line-height:1.45}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hud">
+    <span class="badge">DJCIOKOSTUDIO</span>
+    <span class="badge" id="stateBadge">SE CONECTEAZĂ...</span>
+  </div>
+  <video id="remoteVideo" autoplay playsinline></video>
+  <div class="overlay" id="overlayBox">
+    <div id="statusText" class="status">Se caută transmisia live DJCIOKOSTUDIO...</div>
+    <button class="btn" id="btnUnmute" type="button">🔊 Intră în Live (Cu Sunet)</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Înlocuiește cu ID-ul exact al gazdei PeerJS din stream.js (sau folosește ?host=ID_GAZDA în URL)
+  const DEFAULT_HOST_ID = "djcioko-onair-host";
+  const STORAGE_KEY = "djcioko_last_host_id";
+
+  const params = new URLSearchParams(window.location.search);
+  const urlHost = (params.get("host") || "").trim();
+  if (urlHost) {
+    try { localStorage.setItem(STORAGE_KEY, urlHost); } catch (_) {}
+  }
+
+  let savedHost = "";
+  try { savedHost = (localStorage.getItem(STORAGE_KEY) || "").trim(); } catch (_) {}
+
+  const hostId = urlHost || savedHost || DEFAULT_HOST_ID;
+
+  const videoEl = document.getElementById("remoteVideo");
+  const overlayEl = document.getElementById("overlayBox");
+  const statusEl = document.getElementById("statusText");
+  const stateBadge = document.getElementById("stateBadge");
+  const btnUnmute = document.getElementById("btnUnmute");
+
+  const dummyStream = new MediaStream();
+  let peer = null;
+  let retryTimer = null;
+
+  function setState(text, isLive) {
+    stateBadge.textContent = text;
+    stateBadge.classList.toggle("live", Boolean(isLive));
+  }
+
+  function connectToHost() {
+    clearTimeout(retryTimer);
+    if (peer) {
+      try { peer.destroy(); } catch (_) {}
+      peer = null;
+    }
+
+    setState("CONECTARE...", false);
+    statusEl.textContent = "Conectare la stream-ul live...";
+
+    peer = new Peer(undefined, { debug: 0 });
+
+    peer.on("open", () => {
+      const call = peer.call(hostId, dummyStream);
+      if (!call) {
+        scheduleRetry();
+        return;
+      }
+
+      call.on("stream", (remoteStream) => {
+        videoEl.srcObject = remoteStream;
+        videoEl.muted = true;
+        videoEl.play().catch(() => {});
+        setState("ON AIR LIVE", true);
+        overlayEl.classList.add("hidden");
+      });
+
+      call.on("close", () => {
+        setState("OFFLINE", false);
+        overlayEl.classList.remove("hidden");
+        statusEl.textContent = "Transmisia s-a oprit. Reîncercăm automat...";
+        scheduleRetry();
+      });
+
+      call.on("error", () => {
+        scheduleRetry();
+      });
+    });
+
+    peer.on("error", () => {
+      setState("AȘTEPTARE LIVE", false);
+      statusEl.textContent = "Gazda nu este încă ON AIR. Verificăm din nou...";
+      scheduleRetry();
+    });
+  }
+
+  function scheduleRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connectToHost, 4000);
+  }
+
+  btnUnmute.addEventListener("click", async () => {
+    videoEl.muted = false;
+    try {
+      await videoEl.play();
+    } catch (_) {}
+    overlayEl.classList.add("hidden");
+  });
+
+  window.addEventListener("beforeunload", () => {
+    clearTimeout(retryTimer);
+    if (peer) {
+      try { peer.destroy(); } catch (_) {}
+    }
+  });
+
+  connectToHost();
+})();
+</script>
+</body>
+</html>
